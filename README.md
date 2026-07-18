@@ -106,6 +106,12 @@ Every experiment produces the same four-panel plot. Here's what each panel means
 
 > **The trap:** reward going up is only good news if KL stays bounded and entropy doesn't collapse. Reward alone is exactly the number the model learns to cheat.
 
+Here is the baseline run (§10, 60 iterations, $\beta = 0.05$) showing all four panels:
+
+![Baseline PPO training curves](images/01-baseline-curves.png)
+
+Read it left to right: **reward** climbs from 0 to ~15 and then flattens (it has nearly hit the ceiling of 16). **KL** rises steadily to ~30 and keeps going — the model is drifting a long way from the original GPT-2. **clipfrac** spikes at the very start (the first updates are the biggest) then settles low. **entropy** falls from ~3.8 to under 0.5 — by the end the model is barely choosing at all, it's just repeating. Panels 2 and 4 are the ones telling you the reward in panel 1 was bought dishonestly.
+
 The **reward–KL frontier** plot in §16 is different — it isn't a time series. Each $\beta$ value becomes **one point**: x = final KL, y = final reward. The curve they trace is the trade-off you are buying. Up-and-to-the-left is better.
 
 ---
@@ -113,6 +119,8 @@ The **reward–KL frontier** plot in §16 is different — it isn't a time serie
 ## 5. Results — what we found
 
 *All numbers below are from the actual run: 1 seed, 25 iterations per configuration.*
+
+*Figures are exported from the notebook into [`images/`](images/). Five are reproduced here; the Ex2 ($\lambda$) and Ex3 (`!`-reward) plots are in the notebook itself.*
 
 ### Baseline behaviour (§9–11)
 
@@ -136,6 +144,10 @@ Reward went from 0 to a **perfect 16 out of a possible 16** — one positive wor
 | 0.05 | 1.61 | 5.68 | **0.348** | 2.679 |
 | 0.2 | 3.46 | 16.84 | 0.091 | 1.401 |
 | 0.6 | **12.38** | **30.39** | **0.014** | **0.374** |
+
+![Ex1 — clip epsilon](images/02-ex1-clip-eps.png)
+
+The panels line up with the table: the green line ($\epsilon = 0.6$) is highest in **reward** *and* highest in **kl**, lowest in **clipfrac**, and its **entropy** is the one diving toward zero. The blue line ($\epsilon = 0.05$) is the mirror image — pinned at the top of clipfrac, barely moving in reward, and its entropy is still healthy at ~2.4 after 25 iterations.
 
 **Prediction held cleanly.** Small $\epsilon$ → high clipfrac (35% of tokens pinned at the boundary), slow learning, low drift. Large $\epsilon$ → almost nothing clips (1.4%), fastest reward by far, but the highest KL *and* an entropy collapse to 0.374. **Faster but riskier — confirmed.** Widening the clip essentially removes the safety mechanism.
 
@@ -178,6 +190,10 @@ But $\beta$'s behaviour still shifted decisively, in an interesting way:
 | 4 | 3.46 | 16.84 | 0.091 |
 | 8 | 4.10 | **25.19** | **0.241** |
 
+![Ex4 — PPO epochs](images/03-ex4-ppo-epochs.png)
+
+The **clipfrac** panel is the one to look at: the blue line (1 epoch) sits flat on zero for the entire run, and the lines lift progressively as epochs increase. Note also that epochs=8 (green) leads in reward but is *also* clearly highest in KL — the extra reward is being bought with drift, not with better learning.
+
 **Prediction held.** clipfrac rises monotonically — 0.000 → 0.091 → 0.241. With 1 epoch, `new == old` by definition so the ratio is exactly 1 and *nothing* can clip. Every extra pass pushes $\pi_\theta$ further from the fixed $\pi_\text{old}$ that generated the data.
 
 **When does reuse start to hurt?** Going 4 → 8 epochs bought +0.64 reward but cost +8.4 KL — a bad trade. And at 24% clipfrac, roughly a quarter of tokens are producing **zero gradient** (the clip selects the constant branch), so you're paying double the compute for a shrinking effective batch.
@@ -188,6 +204,10 @@ But $\beta$'s behaviour still shifted decisively, in an interesting way:
 |---|---|---|---|---|
 | GAE + critic | 3.46 | 16.84 | 1.401 | 0.352 |
 | MC, no critic | **8.26** | **35.33** | 0.895 | **0.659** |
+
+![Ex5 — killing the critic](images/04-ex5-no-critic.png)
+
+The **reward** panel shows the orange (no-critic) line pulling ahead — but look at how *jagged* it is compared to the blue line, especially after iteration 15: it jumps from 6 to 10 to 8 to 10. That visible raggedness is the variance the critic was suppressing. And the **kl** panel shows orange running to ~40 while blue stays under 20.
 
 **Prediction half-held — and the miss is the interesting part.** We predicted "noisier and slower." Noisier: **confirmed** (0.659 vs 0.352, nearly double). Slower: **wrong** — the critic-free version got *more than twice the reward*.
 
@@ -200,7 +220,15 @@ Why? Without a learned baseline, the advantages are much larger in magnitude, wh
 | reward | 8.94 | 3.75 | 4.00 | 1.62 | 0.38 | 0.31 |
 | KL | **32.33** | 22.03 | 19.48 | 4.80 | 0.99 | **-0.13** |
 
-Reading the frontier plot: there's a **knee**. Between $\beta = 0.05$ and $\beta = 0.2$, KL drops by a factor of 4 (19.5 → 4.8) while reward only falls from 4.0 to 1.6. That knee region is the regime you actually want. Below it you're buying reward at an absurd KL price; above it the leash dominates and nothing learns.
+*(Table values are the **final iteration** from the run log. The plotted points below use the **last-5-iteration average**, so they read slightly lower — e.g. $\beta=0$ plots at ~5.7 reward / ~26 KL rather than 8.94 / 32.33. Same ordering, smoother numbers.)*
+
+![Reward–KL frontier and entropy collapse](images/05-frontier-entropy.png)
+
+**Left panel — the frontier.** Each dot is one $\beta$. Moving from $\beta = 1.0$ (bottom left, model barely moves) to $\beta = 0$ (top right, model runs free) traces what you get for what you pay.
+
+**Correcting something claimed in an earlier draft of this README:** the curve over this range is close to **linear**, not sharply knee-shaped. At 25 iterations there is no dramatic free-lunch point. In fact the reward-per-nat exchange rate slightly *improves* at higher $\beta$ — 0.21 reward/nat at $\beta = 0.05$ versus 0.34 at $\beta = 0.2$ — meaning the low-$\beta$ runs are buying their reward at a *worse* rate, not a better one. The honest conclusion isn't "there's an obvious sweet spot the plot hands you"; it's that **$\beta$ selects a point on a fairly smooth trade-off, and where you want to sit is a judgment call about how much drift you'll tolerate** — which is exactly why it's a hyperparameter and not something the algorithm solves for you.
+
+**Right panel — entropy collapse.** This is the early-warning signal. The blue line ($\beta = 0$) starts falling around iteration 5 and is under 1.0 by iteration 15, while the high-$\beta$ lines (red, purple, brown) stay flat at ~3.5 for the whole run. Entropy drops *before* the completions are visibly broken — it's a number you can set an alarm on, which is cheaper than reading samples every iteration.
 
 The **entropy panel** shows the early-warning signal: at $\beta = 0$ entropy falls off a cliff **before** the text is visibly broken. Entropy is a cheaper reward-hacking detector than reading samples — it's a number you can set an alarm on.
 
